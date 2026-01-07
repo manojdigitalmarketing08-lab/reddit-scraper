@@ -1,0 +1,318 @@
+{
+  "name": "Reddit insights",
+  "nodes": [
+    {
+      "parameters": {
+        "url": "https://www.reddit.com/search.json",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "\"Australia\" AND (marketing OR agency OR \"account manager\" OR operations) AND (manual OR spreadsheet OR reporting OR workflow OR tools)"
+            },
+            {
+              "name": "sort",
+              "value": "new"
+            },
+            {
+              "name": "limit",
+              "value": "50"
+            },
+            {
+              "name": "restrict_sr",
+              "value": "false"
+            },
+            {
+              "name": "t",
+              "value": "month"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "n8n:automation-insight:v1.0 (by /uEmpty_Team7691)"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        96,
+        -16
+      ],
+      "id": "06686590-4dca-4396-9c8e-4e6a14d3ad1f",
+      "name": "Reddit Scrapper"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---- keywords ----\nconst painKeywords = [\n  \"manual\", \"manually\",\n  \"spreadsheet\", \"excel\", \"google sheets\",\n  \"copy paste\", \"double entry\",\n  \"too complex\", \"too expensive\",\n  \"overkill\", \"time consuming\",\n  \"hard to manage\", \"hard to track\",\n  \"no visibility\", \"no tracking\",\n  \"doesn't integrate\", \"does not integrate\",\n  \"too many tools\", \"multiple tools\",\n  \"chasing\", \"follow up\",\n  \"frustrating\", \"messy\"\n];\n\nconst workKeywords = [\n  \"crm\", \"reporting\", \"dashboard\",\n  \"workflow\", \"process\", \"approval\",\n  \"client\", \"campaign\",\n  \"account\", \"marketing\",\n  \"agency\", \"operations\", \"ops\"\n];\n\nconst excludeKeywords = [\n  \"stock\", \"crypto\", \"investment\",\n  \"politics\", \"headline\",\n  \"breaking news\", \"press release\"\n];\n\n// ---- extract reddit posts ----\nconst listing = items[0].json;\nconst posts = listing?.data?.children || [];\n\n// ---- filter + map ----\nreturn posts\n  .map(p => p.data)\n  .filter(p => {\n    const text = `${p.title || \"\"} ${p.selftext || \"\"}`.toLowerCase();\n\n    const hasPain = painKeywords.some(k => text.includes(k));\n    const hasWork = workKeywords.some(k => text.includes(k));\n    const isExcluded = excludeKeywords.some(k => text.includes(k));\n\n    return hasPain && hasWork && !isExcluded;\n  })\n  .map(p => ({\n    json: {\n      date: new Date(p.created_utc * 1000).toISOString(),\n      subreddit: p.subreddit,\n      title: p.title,\n      text: p.selftext,\n      url: \"https://reddit.com\" + p.permalink,\n      source: \"reddit\"\n    }\n  }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        304,
+        -16
+      ],
+      "id": "9e90801e-b2ff-41be-b4c8-b3f80571f083",
+      "name": "Filter to find if problem exist"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.5-flash",
+          "mode": "list",
+          "cachedResultName": "models/gemini-2.5-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are a workflow automation specialist.\n\nYour job is to analyze raw online posts and identify:\n- real operational or workflow pain\n- especially around marketing operations, account management, reporting, CRM, approvals, and internal processes.\n\nYou must be strict:\n- Ignore news, politics, tutorials, consumer issues, SEO articles, or promotional content.\n- Only treat first-hand descriptions of work problems as relevant.\n- Be concise and factual.\n- Output must be structured and consistent for spreadsheet storage.\n",
+              "role": "model"
+            },
+            {
+              "content": "=Analyze the following Reddit post.\n\nFirst decide if this post describes a REAL workflow or operational pain\nrelated to marketing operations, account management, CRM, reporting,\napprovals, or internal coordination.\n\nIf it is NOT relevant, respond EXACTLY with:\nRELEVANT: NO\n\nIf it IS relevant, respond ONLY in valid JSON using this schema:\n\n{\n  \"RELEVANT\": \"YES\",\n  \"ROLE\": \"\",\n  \"MANUAL_TASKS\": [],\n  \"TOOL_FRICTION\": [],\n  \"CORE_PROBLEM\": \"\",\n  \"AUTOMATION_OPPORTUNITY\": \"\",\n  \"COMPLEXITY_LEVEL\": \"\"\n}\n\nRules:\n- ROLE = the role experiencing the pain (e.g. marketing ops, account manager)\n- MANUAL_TASKS = repetitive or manual work described\n- TOOL_FRICTION = tools that are too complex, disconnected, or expensive\n- CORE_PROBLEM = one clear sentence summarizing the pain\n- AUTOMATION_OPPORTUNITY = what could realistically be automated\n- COMPLEXITY_LEVEL = low / medium / high (for a solo automation consultant)\n\nReddit Post:\nTitle: {{ $json.title }}\n\nText:\n{{ $json.text }}\n"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1,
+      "position": [
+        512,
+        -16
+      ],
+      "id": "ea941413-f50e-49b0-a47d-8a6c433966e8",
+      "name": "Gemini problem/solution finder",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "M1IbROkrFBynErr5",
+          "name": "creaticore26-content"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\n\nfor (const item of items) {\n  const text =\n    item.json?.content?.parts?.[0]?.text ||\n    \"\";\n\n  // Case 1: explicitly not relevant\n  if (text.trim().startsWith(\"RELEVANT: NO\")) {\n    continue;\n  }\n\n  // Case 2: JSON wrapped in ```json ```\n  const jsonMatch = text.match(/```json\\s*([\\s\\S]*?)\\s*```/);\n\n  if (!jsonMatch) {\n    // malformed or unexpected output → skip\n    continue;\n  }\n\n  try {\n    const parsed = JSON.parse(jsonMatch[1]);\n\n    // extra safety check\n    if (parsed.RELEVANT !== \"YES\") continue;\n\n    results.push({\n      json: {\n        relevant: parsed.RELEVANT,\n        role: parsed.ROLE || \"\",\n        manual_tasks: (parsed.MANUAL_TASKS || []).join(\" | \"),\n        tool_friction: (parsed.TOOL_FRICTION || []).join(\" | \"),\n        core_problem: parsed.CORE_PROBLEM || \"\",\n        automation_opportunity: parsed.AUTOMATION_OPPORTUNITY || \"\",\n        complexity_level: parsed.COMPLEXITY_LEVEL || \"\"\n      }\n    });\n\n  } catch (e) {\n    // JSON parse failed → ignore quietly\n    continue;\n  }\n}\n\nreturn results;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        864,
+        -16
+      ],
+      "id": "77858d89-bbe0-43b5-b697-6b2b986f2249",
+      "name": "Gemini Parser"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1D7UyqDKi4XlkjbXZXA83carJsf1-sjEyWZmRiv0j3OI",
+          "mode": "list",
+          "cachedResultName": "Problem Finder",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1D7UyqDKi4XlkjbXZXA83carJsf1-sjEyWZmRiv0j3OI/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "relevant",
+              "displayName": "relevant",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "role",
+              "displayName": "role",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "manual_tasks",
+              "displayName": "manual_tasks",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "tool_friction",
+              "displayName": "tool_friction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "core_problem",
+              "displayName": "core_problem",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "automation_opportunity",
+              "displayName": "automation_opportunity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "complexity_level",
+              "displayName": "complexity_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1072,
+        -16
+      ],
+      "id": "dceb98f1-4d2a-4ee7-bdb3-6b432a13f1a5",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "PoOIDZAyksH7f3nD",
+          "name": "creaticoremar"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {}
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -160,
+        -16
+      ],
+      "id": "9d79745d-34e7-4ede-ad44-77b70bc69635",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "content": "Add sources-\n1. glassdoor\n2. ambition box\n3. quora"
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        32,
+        160
+      ],
+      "typeVersion": 1,
+      "id": "fb9bc16f-b2a2-4673-9d10-64523b0e383e",
+      "name": "Sticky Note"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Reddit Scrapper": {
+      "main": [
+        [
+          {
+            "node": "Filter to find if problem exist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter to find if problem exist": {
+      "main": [
+        [
+          {
+            "node": "Gemini problem/solution finder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini problem/solution finder": {
+      "main": [
+        [
+          {
+            "node": "Gemini Parser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Parser": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Reddit Scrapper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "4e2ba035-a516-437d-9db7-de4fa0f26503",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "801c78c301160d3b0bf9ea518130b2c55978584386c673c4c2a792a566b55a64"
+  },
+  "id": "kj54WYXlxAfxu6xx",
+  "tags": []
+}
